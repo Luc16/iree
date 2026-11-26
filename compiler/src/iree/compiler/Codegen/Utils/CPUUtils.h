@@ -39,6 +39,14 @@ bool isOptEnabled(FunctionOpInterface funcOp, StringRef label);
 /// Returns if scalable vectorization is enabled or not.
 bool isScalableVectorizationEnabled();
 
+/// ukr-mlir fork: returns whether the ukr-mlir mmt4d tile functions are linked
+/// (`--iree-llvmcpu-ukr-tiles`, implied by `--iree-llvmcpu-ukr-tile-shapes`).
+bool isUkrTilesEnabled();
+
+/// ukr-mlir fork: returns whether mmt4d tile shapes are chosen from the
+/// ukr-mlir tile set (`--iree-llvmcpu-ukr-tile-shapes`).
+bool isUkrTileShapesEnabled();
+
 /// Returns whether Armv9-A streaming SVE mode is forced for dispatch regions
 /// containing scalable vector operations, via
 /// `--iree-llvmcpu-force-arm-streaming`.

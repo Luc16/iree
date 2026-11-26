@@ -366,6 +366,43 @@ TileMxNxK chooseMatmulTile(ArrayRef<TileMxNxK> enumeratedTiles,
   return bestRatedTile;
 }
 
+/// ukr-mlir fork (stage 2, `--iree-llvmcpu-ukr-tile-shapes`): chooses the tile
+/// from the ukr-mlir tile set, for the cases that have ukr-mlir tile functions
+/// (arm64, f32 x f32 -> f32). Unlike chooseMatmulTile, a narrow dimension of
+/// size n = 1-7 gets an exact tile ({n, 8, 1}, no padding to a power of two);
+/// otherwise the tile is the larger 8x12. Returns std::nullopt for all other
+/// cases, which keep IREE's choice. Narrow N is handled by transposition as in
+/// chooseMatmulTile.
+static std::optional<TileMxNxK>
+chooseUkrMatmulTile(IREE::Encoding::EncodingAttr encoding,
+                    DictionaryAttr config) {
+  if (!isUkrTileShapesEnabled() || !isAArch64(config) ||
+      isScalableVectorizationEnabled()) {
+    return std::nullopt;
+  }
+  SmallVector<Type> elementTypes = encoding.getElementTypesArray();
+  if (elementTypes.size() != 3 ||
+      !llvm::all_of(elementTypes, [](Type t) { return t.isF32(); })) {
+    return std::nullopt;
+  }
+  TileMxNxK tile{8, 12, 1};
+  IREE::Encoding::MatmulNarrowDim narrowDim =
+      IREE::Encoding::getPo2MatmulNarrowDim(encoding);
+  FailureOr<IREE::Encoding::BxMxNxKxKb> sizes =
+      IREE::Encoding::getEncodingContractionLikeSizes(encoding);
+  if (narrowDim && succeeded(sizes)) {
+    int64_t narrowSize = narrowDim.isN() ? sizes->N : sizes->M;
+    if (narrowSize < tile.M) {
+      tile = TileMxNxK{narrowSize, 8, 1};
+    }
+    if (narrowDim.isN()) {
+      std::swap(tile.M, tile.N);
+    }
+  }
+  LDBG() << "ukr tile: " << llvm::interleaved(ArrayRef{tile.M, tile.N, tile.K});
+  return tile;
+}
+
 /// Returns the matmul {M, N, K} tile shape covered by a CPU DataTiledMMAAttr.
 /// The swizzle's `expandShape` is partitioned per its convention (see
 /// `getIntrinsicSwizzle`): LHS is `[M dims, K dims]`, RHS is `[N dims, K
@@ -1754,7 +1791,8 @@ private:
     // Choose a final matmul TileMxNxK from the above-enumerated tile shapes,
     // taking narrow dimensions into account.
     TileMxNxK chosenTileMxNxK =
-        chooseMatmulTile(enumeratedTileMxNxK, narrowDim);
+        chooseUkrMatmulTile(encoding, config)
+            .value_or(chooseMatmulTile(enumeratedTileMxNxK, narrowDim));
     FailureOr<MaterializeEncodingInfo> maybeEncodingInfo =
         getEncodingInfoForMatmul(encoding, chosenTileMxNxK);
     if (failed(maybeEncodingInfo)) {

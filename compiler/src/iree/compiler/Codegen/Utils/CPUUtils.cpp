@@ -29,6 +29,23 @@ static llvm::cl::opt<bool> clEnableScalableVectorization(
                    "target (e.g., +sve, +sve2 and/or +sme feature flags)"),
     llvm::cl::init(false));
 
+// ukr-mlir fork. Stage 1: link the "_ukr" ukernel bitcode variant, whose mmt4d
+// entry point selects ukr-mlir generated tile functions instead of IREE's.
+static llvm::cl::opt<bool> clUkrTiles(
+    "iree-llvmcpu-ukr-tiles",
+    llvm::cl::desc("Use the ukr-mlir mmt4d tile functions in the CPU ukernel "
+                   "bitcode (ukernel_bitcode_<arch>_ukr.bc)."),
+    llvm::cl::init(false));
+
+// ukr-mlir fork. Stage 2: also choose the data-tiling tile shape from the
+// ukr-mlir tile set (exact narrow tiles, larger full tiles). Implies
+// --iree-llvmcpu-ukr-tiles.
+static llvm::cl::opt<bool> clUkrTileShapes(
+    "iree-llvmcpu-ukr-tile-shapes",
+    llvm::cl::desc("Choose mmt4d tile shapes from the ukr-mlir tile set "
+                   "(implies --iree-llvmcpu-ukr-tiles)."),
+    llvm::cl::init(false));
+
 // By default, IREE does not enable the Armv9-A streaming SVE mode in the
 // presence of scalable vectors (even when using `+sme`), as currently there's
 // no cost model of when it could be beneficial. This flag will effectively make
@@ -126,6 +143,10 @@ bool isOptEnabled(FunctionOpInterface funcOp, StringRef label) {
 }
 
 bool isScalableVectorizationEnabled() { return clEnableScalableVectorization; }
+
+bool isUkrTilesEnabled() { return clUkrTiles || clUkrTileShapes; }
+
+bool isUkrTileShapesEnabled() { return clUkrTileShapes; }
 
 bool isArmStreamingForced() { return clForceArmStreaming; }
 

@@ -7,23 +7,15 @@
 #include "compiler/plugins/target/LLVMCPU/builtins/UKernel.h"
 
 #include "iree/builtins/ukernel/ukernel_bitcode.h"
+#include "iree/compiler/Codegen/Utils/CPUUtils.h"
 #include "iree/compiler/Codegen/Utils/Utils.h"
 #include "iree/compiler/Dialect/HAL/Utils/LLVMLinkerUtils.h"
 #include "llvm/Bitcode/BitcodeReader.h"
-#include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/MemoryBufferRef.h"
 #include "mlir/Support/LLVM.h"
 
 namespace mlir::iree_compiler::IREE::HAL {
-
-// ukr-mlir fork: link the "_ukr" ukernel bitcode variant, whose mmt4d entry
-// point selects ukr-mlir generated tile functions instead of IREE's.
-static llvm::cl::opt<bool> clUkrTiles(
-    "iree-llvmcpu-ukr-tiles",
-    llvm::cl::desc("Use the ukr-mlir mmt4d tile functions in the CPU ukernel "
-                   "bitcode (ukernel_bitcode_<arch>_ukr.bc)."),
-    llvm::cl::init(false));
 
 // Note: even if the llvm::Expected status is successful, the enclosed pointer
 // may still be null, indicating that the file was not found.
@@ -49,15 +41,18 @@ loadUKernelBitcode(llvm::TargetMachine *targetMachine,
                    llvm::LLVMContext &context) {
   const char *archName =
       getIreeArchNameForTargetTriple(targetMachine->getTargetTriple());
+  // ukr-mlir fork: the "_ukr" variant's mmt4d entry point selects ukr-mlir
+  // generated tile functions instead of IREE's.
+  const bool ukrTiles = isUkrTilesEnabled();
   std::string filename = std::string("ukernel_bitcode_") + archName +
-                         (clUkrTiles ? "_ukr.bc" : ".bc");
+                         (ukrTiles ? "_ukr.bc" : ".bc");
   llvm::Expected<std::unique_ptr<llvm::Module>> module =
       loadUKernelBitcodeFile(filename, context);
   if (!module) {
     // Error. Propagate to the caller.
     return module;
   }
-  if (clUkrTiles && !module.get()) {
+  if (ukrTiles && !module.get()) {
     return llvm::createStringError(
         "--iree-llvmcpu-ukr-tiles: no ukr-mlir ukernel bitcode for " +
         llvm::Twine(archName));
