@@ -17,4 +17,8 @@
 
 #undef IREE_UK_MMT4D_TILE
 
+// ukr-mlir tile functions (mmt4d_arm_64_ukr.c), only in the "_ukr" bitcode.
+iree_uk_mmt4d_tile_func_t iree_uk_mmt4d_select_tile_func_arm_64_ukr(
+    const iree_uk_mmt4d_params_t* params);
+
 #endif  // IREE_BUILTINS_UKERNEL_ARCH_ARM_64_MMT4D_ARM_64_INTERNAL_H_

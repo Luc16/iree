@@ -245,6 +245,15 @@ iree_link_bitcode(
 
 )
 
+# ukr-mlir variant, loaded by iree-compile --iree-llvmcpu-ukr-tiles.
+iree_link_bitcode(
+  NAME
+    ukernel_bitcode_arm_64_ukr
+  SRCS
+    "arch/arm_64/ukernel_bitcode_arch_arm_64_ukr.bc"
+    "ukernel_bitcode_generic_arm_64.bc"
+)
+
 iree_link_bitcode(
   NAME
     ukernel_bitcode_arm_32
@@ -276,6 +285,7 @@ iree_c_embed_data(
   SRCS
     "ukernel_bitcode_arm_32.bc"
     "ukernel_bitcode_arm_64.bc"
+    "ukernel_bitcode_arm_64_ukr.bc"
     "ukernel_bitcode_riscv_32.bc"
     "ukernel_bitcode_riscv_64.bc"
     "ukernel_bitcode_x86_64.bc"
