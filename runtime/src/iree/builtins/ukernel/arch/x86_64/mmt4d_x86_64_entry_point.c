@@ -57,5 +57,15 @@ iree_uk_mmt4d_tile_func_t iree_uk_mmt4d_select_tile_func_arch(
 
 #include "iree/builtins/ukernel/arch/x86_64/mmt4d_x86_64_tiles.inl"
 
+#ifdef IREE_UK_USE_UKR
+  // ukr-mlir tiles override IREE's where they exist (iree-compile
+  // --iree-llvmcpu-ukr-tiles links this variant).
+  iree_uk_mmt4d_tile_func_t ukr_tile_func =
+      iree_uk_mmt4d_select_tile_func_x86_64_ukr(params);
+  if (ukr_tile_func) {
+    tile_func = ukr_tile_func;
+  }
+#endif  // IREE_UK_USE_UKR
+
   return tile_func;
 }

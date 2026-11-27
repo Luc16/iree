@@ -368,16 +368,19 @@ TileMxNxK chooseMatmulTile(ArrayRef<TileMxNxK> enumeratedTiles,
 
 /// ukr-mlir fork (stage 2, `--iree-llvmcpu-ukr-tile-shapes`): chooses the tile
 /// from the ukr-mlir tile set, for the cases that have ukr-mlir tile functions
-/// (arm64, f32 x f32 -> f32). Unlike chooseMatmulTile, a narrow dimension of
-/// size n = 1-7 gets an exact tile ({n, 8, 1}, no padding to a power of two);
-/// otherwise the tile is the larger 8x12. Returns std::nullopt for all other
-/// cases, which keep IREE's choice. Narrow N is handled by transposition as in
-/// chooseMatmulTile.
+/// (f32 x f32 -> f32 on arm64 and on x86_64 with AVX2+FMA or AVX-512). Unlike
+/// chooseMatmulTile, a narrow dimension of size n below `maxNarrow + 1` gets an
+/// exact tile {n, narrowN0, 1} (no padding to a power of two); otherwise the
+/// tile is the larger full tile:
+///   arm64:   n x 8  for n < 8,  else 8 x 12
+///   AVX2:    n x 8  for n < 8,  else 6 x 16
+///   AVX-512: n x 16 for n < 16, else 12 x 32
+/// Returns std::nullopt for all other cases, which keep IREE's choice. Narrow N
+/// is handled by transposition as in chooseMatmulTile.
 static std::optional<TileMxNxK>
 chooseUkrMatmulTile(IREE::Encoding::EncodingAttr encoding,
                     DictionaryAttr config) {
-  if (!isUkrTileShapesEnabled() || !isAArch64(config) ||
-      isScalableVectorizationEnabled()) {
+  if (!isUkrTileShapesEnabled() || isScalableVectorizationEnabled()) {
     return std::nullopt;
   }
   SmallVector<Type> elementTypes = encoding.getElementTypesArray();
@@ -385,15 +388,33 @@ chooseUkrMatmulTile(IREE::Encoding::EncodingAttr encoding,
       !llvm::all_of(elementTypes, [](Type t) { return t.isF32(); })) {
     return std::nullopt;
   }
-  TileMxNxK tile{8, 12, 1};
+  TileMxNxK tile;
+  int64_t narrowN0 = 0;
+  int64_t maxNarrow = 0;
+  if (isAArch64(config)) {
+    tile = TileMxNxK{8, 12, 1};
+    narrowN0 = 8;
+    maxNarrow = 7;
+  } else if (isX86_64(config) && hasFeature(config, "+avx512f")) {
+    tile = TileMxNxK{12, 32, 1};
+    narrowN0 = 16;
+    maxNarrow = 15;
+  } else if (isX86_64(config) && hasFeature(config, "+avx2") &&
+             hasFeature(config, "+fma")) {
+    tile = TileMxNxK{6, 16, 1};
+    narrowN0 = 8;
+    maxNarrow = 7;
+  } else {
+    return std::nullopt;
+  }
   IREE::Encoding::MatmulNarrowDim narrowDim =
       IREE::Encoding::getPo2MatmulNarrowDim(encoding);
   FailureOr<IREE::Encoding::BxMxNxKxKb> sizes =
       IREE::Encoding::getEncodingContractionLikeSizes(encoding);
   if (narrowDim && succeeded(sizes)) {
     int64_t narrowSize = narrowDim.isN() ? sizes->N : sizes->M;
-    if (narrowSize < tile.M) {
-      tile = TileMxNxK{narrowSize, 8, 1};
+    if (narrowSize <= maxNarrow) {
+      tile = TileMxNxK{narrowSize, narrowN0, 1};
     }
     if (narrowDim.isN()) {
       std::swap(tile.M, tile.N);
