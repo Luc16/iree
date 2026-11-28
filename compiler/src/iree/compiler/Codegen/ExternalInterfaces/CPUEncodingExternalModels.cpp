@@ -373,8 +373,11 @@ TileMxNxK chooseMatmulTile(ArrayRef<TileMxNxK> enumeratedTiles,
 /// exact tile {n, narrowN0, 1} (no padding to a power of two); otherwise the
 /// tile is the larger full tile:
 ///   arm64:   n x 8  for n < 8,  else 8 x 12
-///   AVX2:    n x 8  for n < 8,  else 6 x 16
-///   AVX-512: n x 16 for n < 16, else 12 x 32
+///   AVX2:    n x 8  for n <= 8,  else 6 x 16
+///   AVX-512: n x 16 for n <= 16, else 12 x 32
+/// On x86, n == 8 (AVX2) and n == 16 (AVX-512) keep the exact 8 x 8 / 16 x 16
+/// tiles: 6 x 16 / 12 x 32 would pad M to 12 / 24 rows (1.5x the work) and lose
+/// about 15-20% end-to-end.
 /// Returns std::nullopt for all other cases, which keep IREE's choice. Narrow N
 /// is handled by transposition as in chooseMatmulTile.
 static std::optional<TileMxNxK>
@@ -398,12 +401,12 @@ chooseUkrMatmulTile(IREE::Encoding::EncodingAttr encoding,
   } else if (isX86_64(config) && hasFeature(config, "+avx512f")) {
     tile = TileMxNxK{12, 32, 1};
     narrowN0 = 16;
-    maxNarrow = 15;
+    maxNarrow = 16;
   } else if (isX86_64(config) && hasFeature(config, "+avx2") &&
              hasFeature(config, "+fma")) {
     tile = TileMxNxK{6, 16, 1};
     narrowN0 = 8;
-    maxNarrow = 7;
+    maxNarrow = 8;
   } else {
     return std::nullopt;
   }
