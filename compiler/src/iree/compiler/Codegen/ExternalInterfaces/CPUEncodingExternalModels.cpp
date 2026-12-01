@@ -373,13 +373,40 @@ TileMxNxK chooseMatmulTile(ArrayRef<TileMxNxK> enumeratedTiles,
 /// exact tile {n, narrowN0, 1} (no padding to a power of two); otherwise the
 /// tile is the larger full tile:
 ///   arm64:   n x 8  for n < 8,  else 8 x 12
-///   AVX2:    n x 8  for n <= 8,  else 6 x 16
-///   AVX-512: n x 16 for n <= 16, else 12 x 32
+///   AVX2:    n x 8  for n <= 8,  else 16 x 6  (column-major kernel)
+///   AVX-512: n x 16 for n <= 16, else 32 x 12 (column-major kernel)
 /// On x86, n == 8 (AVX2) and n == 16 (AVX-512) keep the exact 8 x 8 / 16 x 16
 /// tiles: 6 x 16 / 12 x 32 would pad M to 12 / 24 rows (1.5x the work) and lose
 /// about 15-20% end-to-end.
 /// Returns std::nullopt for all other cases, which keep IREE's choice. Narrow N
 /// is handled by transposition as in chooseMatmulTile.
+///
+/// IREE calls the smaller of M and N "narrow" even when it is large (e.g.
+/// N = 256 < M = 512), and then runs the mmt4d transposed (B as its LHS). On
+/// arm64 the full 8 x 12 tile is not swapped in that case: A (the activations)
+/// keeps the 8-row layout, B gets the 12-wide one, and the transposed mmt4d
+/// uses the 12 x 8 kernel. Swapping it would pack A into 12-row tiles on every
+/// call, a codegen pack that is 5-6x slower than the 8-row one on the M4 and
+/// cost up to 48% end-to-end (ResNet50 N = 64 layers, Qwen k/v proj at large
+/// M).
+///
+/// On x86 the full tile does swap, so its long side (32 / 16 rows) always lands
+/// on the smaller of M and N, and the mmt4d is always 32 x 12 / 16 x 6. IREE's
+/// tile loop streams the RHS operand once per row of LHS panels, and on these
+/// CPUs (1 MB / 256 KB L2) that operand comes from L3 or memory: the number of
+/// passes, ceil(smaller dim / long side), set the time more than the kernel's
+/// peak. 12 x 32 put 12 rows there and was up to 1.5x slower than IREE's
+/// 16 x 16 in the mmt4d dispatch (32x8960x1536, 784x128x1152). x86 falls back
+/// to the 16 x 16 / 8 x 8 tile when the long side pads the smaller dim more
+/// than the 16 / 8 tile would, when the short side (12 / 6) pads the larger dim
+/// by more than 5%, or when a static K is below 128.
+///
+/// arm64 also falls back to 8 x 8 when rounding a static N up to a multiple of
+/// 12 wastes more than 5% (N = 64 -> 72 is 12.5%): 8 x 12 is only about 10%
+/// faster than 8 x 8, so the padding cancels the gain (ResNet50 N = 64 layers
+/// were 4-12% slower than IREE's 8 x 8), and when a static K is below 128: with
+/// a short K loop the per-tile costs (tile store, unpack) outweigh the larger
+/// tile (3136x256x64 was 7% slower in the mmt4d dispatch, 100x200x50 10%).
 static std::optional<TileMxNxK>
 chooseUkrMatmulTile(IREE::Encoding::EncodingAttr encoding,
                     DictionaryAttr config) {
@@ -399,12 +426,12 @@ chooseUkrMatmulTile(IREE::Encoding::EncodingAttr encoding,
     narrowN0 = 8;
     maxNarrow = 7;
   } else if (isX86_64(config) && hasFeature(config, "+avx512f")) {
-    tile = TileMxNxK{12, 32, 1};
+    tile = TileMxNxK{32, 12, 1};
     narrowN0 = 16;
     maxNarrow = 16;
   } else if (isX86_64(config) && hasFeature(config, "+avx2") &&
              hasFeature(config, "+fma")) {
-    tile = TileMxNxK{6, 16, 1};
+    tile = TileMxNxK{16, 6, 1};
     narrowN0 = 8;
     maxNarrow = 8;
   } else {
@@ -416,11 +443,64 @@ chooseUkrMatmulTile(IREE::Encoding::EncodingAttr encoding,
       IREE::Encoding::getEncodingContractionLikeSizes(encoding);
   if (narrowDim && succeeded(sizes)) {
     int64_t narrowSize = narrowDim.isN() ? sizes->N : sizes->M;
-    if (narrowSize <= maxNarrow) {
+    bool isNarrowTile = narrowSize <= maxNarrow;
+    if (isNarrowTile) {
       tile = TileMxNxK{narrowSize, narrowN0, 1};
     }
-    if (narrowDim.isN()) {
+    if (narrowDim.isN() && (isNarrowTile || !isAArch64(config))) {
       std::swap(tile.M, tile.N);
+    }
+  }
+  // x86: fall back to IREE's full tile (narrowN0 x narrowN0) where the large
+  // column-major tile only adds padding (see above). `tile` is in matmul
+  // terms here, so the long side is on M unless narrow N swapped it.
+  if (isX86_64(config) && succeeded(sizes) &&
+      std::max(tile.M, tile.N) == 2 * narrowN0) {
+    TileMxNxK square{narrowN0, narrowN0, 1};
+    bool shortK = ShapedType::isStatic(sizes->K) && sizes->K < 256;
+    bool staticMN =
+        ShapedType::isStatic(sizes->M) && ShapedType::isStatic(sizes->N);
+    if (shortK) {
+      tile = square;
+    } else if (narrowN0 == 8 && staticMN) {
+      // AVX2: 16 x 6, its swap and 8 x 8 by padded volume. The swap must pad
+      // 1% less to win (ties keep 16 rows on the smaller dim), 8 x 8 5% less.
+      auto padded = [&](const TileMxNxK &t) {
+        return llvm::alignTo(sizes->M, t.M) * llvm::alignTo(sizes->N, t.N);
+      };
+      TileMxNxK swapped{tile.N, tile.M, 1};
+      if (padded(swapped) * 100 < padded(tile) * 99) {
+        tile = swapped;
+      }
+      // Transposed mmt4d (narrow N) with the 6 side on M: A is packed into
+      // 6-row tiles on every call, a codegen pack 3-4x slower than the 8-row
+      // one; only worth it when the mmt4d is large.
+      bool slowPackA = narrowDim && narrowDim.isN() && tile.M == 6 &&
+                       std::min(sizes->M, sizes->N) < 256;
+      if (slowPackA || padded(tile) * 100 > padded(square) * 105) {
+        tile = square;
+      }
+    } else {
+      bool longOnM = tile.M > tile.N;
+      int64_t longDim = longOnM ? sizes->M : sizes->N;
+      int64_t shortDim = longOnM ? sizes->N : sizes->M;
+      int64_t shortSide = std::min(tile.M, tile.N);
+      bool padLong = ShapedType::isStatic(longDim) &&
+                     llvm::alignTo(longDim, 2 * narrowN0) >
+                         llvm::alignTo(longDim, narrowN0);
+      bool padShort = ShapedType::isStatic(shortDim) &&
+                      llvm::alignTo(shortDim, shortSide) * 100 > shortDim * 105;
+      if (padLong || padShort) {
+        tile = square;
+      }
+    }
+  }
+  if (isAArch64(config) && tile.N == 12 && succeeded(sizes)) {
+    bool paddingCost = ShapedType::isStatic(sizes->N) &&
+                       llvm::alignTo(sizes->N, 12) * 100 > sizes->N * 105;
+    bool shortK = ShapedType::isStatic(sizes->K) && sizes->K < 128;
+    if (paddingCost || shortK) {
+      tile.N = 8;
     }
   }
   LDBG() << "ukr tile: " << llvm::interleaved(ArrayRef{tile.M, tile.N, tile.K});

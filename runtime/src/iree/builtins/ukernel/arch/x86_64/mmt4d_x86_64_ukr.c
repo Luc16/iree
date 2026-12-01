@@ -42,13 +42,16 @@
 // Stage 1 (IREE's shapes): 1/2/4/8 x 8 (AVX2), 1/2/4/8/16 x 16 (AVX-512).
 // Stage 2 (--iree-llvmcpu-ukr-tile-shapes, see chooseUkrMatmulTile in
 // CPUEncodingExternalModels.cpp): the exact narrow tiles n x 8 (n < 8) and
-// 6 x 16 on AVX2; n x 16 (n < 16) and 12 x 32 on AVX-512.
+// 6 x 16 on AVX2; n x 16 (n < 16) and 12 x 32 on AVX-512. 16 x 6 (AVX2) and
+// 32 x 12 (AVX-512) are column-major kernels (vectors along M, broadcasts from
+// the RHS, strided stores into the row-major output tile).
 #define IREE_UK_UKR_AVX2_SHAPES(X) \
-  X(1, 8) X(2, 8) X(3, 8) X(4, 8) X(5, 8) X(6, 8) X(7, 8) X(8, 8) X(6, 16)
+  X(1, 8) X(2, 8) X(3, 8) X(4, 8) X(5, 8) X(6, 8) X(7, 8) X(8, 8) X(6, 16) \
+  X(16, 6)
 #define IREE_UK_UKR_AVX512_SHAPES(X)                                         \
   X(1, 16) X(2, 16) X(3, 16) X(4, 16) X(5, 16) X(6, 16) X(7, 16) X(8, 16)  \
   X(9, 16) X(10, 16) X(11, 16) X(12, 16) X(13, 16) X(14, 16) X(15, 16)     \
-  X(16, 16) X(12, 32)
+  X(16, 16) X(12, 32) X(32, 12)
 
 #define IREE_UK_UKR_DEFINE_AVX2(M0, N0) IREE_UK_UKR_TILE_X86_64(avx2, M0, N0)
 #define IREE_UK_UKR_DEFINE_AVX512(M0, N0) \

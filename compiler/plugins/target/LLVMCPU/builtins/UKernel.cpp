@@ -71,7 +71,13 @@ loadUKernelBitcode(llvm::TargetMachine *targetMachine,
   // attribute-less dispatch and block inlining; drop vscale_range too so RVV
   // bitcode inlines.
   for (auto &func : module.get()->functions()) {
-    func.addFnAttr(llvm::Attribute::AlwaysInline);
+    // ukr-mlir fork: generated tile kernels marked noinline stay out of line.
+    // They are already specialized, and inlined into a dispatch with an edge
+    // (partial tile) path the register allocator spilled the 32 x 12
+    // accumulators on every K step (~1.6x slower mmt4d).
+    if (!func.hasFnAttribute(llvm::Attribute::NoInline)) {
+      func.addFnAttr(llvm::Attribute::AlwaysInline);
+    }
     stripFunctionTargetAttrs(func);
     func.removeFnAttr(llvm::Attribute::VScaleRange);
   }

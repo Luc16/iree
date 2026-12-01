@@ -48,6 +48,7 @@ IREE_UK_UKR_TILE_ARM_64(6, 8)
 IREE_UK_UKR_TILE_ARM_64(7, 8)
 IREE_UK_UKR_TILE_ARM_64(8, 8)
 IREE_UK_UKR_TILE_ARM_64(8, 12)
+IREE_UK_UKR_TILE_ARM_64(12, 8)
 
 iree_uk_mmt4d_tile_func_t iree_uk_mmt4d_select_tile_func_arm_64_ukr(
     const iree_uk_mmt4d_params_t* params) {
@@ -79,6 +80,8 @@ iree_uk_mmt4d_tile_func_t iree_uk_mmt4d_select_tile_func_arm_64_ukr(
       return iree_uk_mmt4d_tile_f32f32f32_7x8x1_arm_64_ukr;
     case 8:
       return iree_uk_mmt4d_tile_f32f32f32_8x8x1_arm_64_ukr;
+    case 12:
+      return iree_uk_mmt4d_tile_f32f32f32_12x8x1_arm_64_ukr;
     default:
       return 0;
   }
