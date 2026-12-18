@@ -197,6 +197,7 @@ iree_bitcode_library(
     "common_arm_64.h"
     "mmt4d_arm_64_internal.h"
     "mmt4d_arm_64_tiles.inl"
+    "ukr/ukr_neon_shapes.inc"
   SRCS
     "mmt4d_arm_64_ukr.c"
 )

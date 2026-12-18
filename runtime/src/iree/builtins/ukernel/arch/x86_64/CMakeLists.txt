@@ -203,6 +203,8 @@ iree_bitcode_library(
     "common_x86_64.h"
     "mmt4d_x86_64_internal.h"
     "mmt4d_x86_64_tiles.inl"
+    "ukr/ukr_avx2_shapes.inc"
+    "ukr/ukr_avx512_shapes.inc"
   SRCS
     "mmt4d_x86_64_ukr.c"
 )

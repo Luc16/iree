@@ -9,6 +9,9 @@
 
 #include "iree/compiler/Codegen/Utils/Utils.h"
 
+#include <optional>
+#include <utility>
+
 namespace mlir::iree_compiler {
 
 /// Find the root operation for the dispatch region given `computeOps` that are
@@ -40,8 +43,13 @@ bool isOptEnabled(FunctionOpInterface funcOp, StringRef label);
 bool isScalableVectorizationEnabled();
 
 /// ukr-mlir fork: returns whether the ukr-mlir mmt4d tile functions are linked
-/// (`--iree-llvmcpu-ukr-tiles`, implied by `--iree-llvmcpu-ukr-tile-shapes`).
+/// (`--iree-llvmcpu-ukr-tiles`, implied by `--iree-llvmcpu-ukr-tile-shapes` and
+/// `--iree-llvmcpu-ukr-force-tile`).
 bool isUkrTilesEnabled();
+
+/// ukr-mlir fork: returns the {M0, N0} mmt4d tile forced for f32 matmuls by
+/// `--iree-llvmcpu-ukr-force-tile=M0xN0`, if any.
+std::optional<std::pair<int64_t, int64_t>> getUkrForcedTile();
 
 /// ukr-mlir fork: returns whether mmt4d tile shapes are chosen from the
 /// ukr-mlir tile set (`--iree-llvmcpu-ukr-tile-shapes`).

@@ -375,11 +375,20 @@ TileMxNxK chooseMatmulTile(ArrayRef<TileMxNxK> enumeratedTiles,
 ///   arm64:   n x 8  for n < 8,  else 8 x 12
 ///   AVX2:    n x 8  for n <= 8,  else 16 x 6  (column-major kernel)
 ///   AVX-512: n x 16 for n <= 16, else 32 x 12 (column-major kernel)
+///   RVV (VLEN 256): n x 32 for n < 8, else 12 x 16 (24 accumulators; the
+///            generated 7 x 32, with 28, spills); the full tile swaps for
+///            narrow N as on x86 (unswapped, the transposed mmt4d's codegen
+///            pack/unpack of 24 x 8 tiles was 7x slower)
 /// On x86, n == 8 (AVX2) and n == 16 (AVX-512) keep the exact 8 x 8 / 16 x 16
 /// tiles: 6 x 16 / 12 x 32 would pad M to 12 / 24 rows (1.5x the work) and lose
 /// about 15-20% end-to-end.
 /// Returns std::nullopt for all other cases, which keep IREE's choice. Narrow N
 /// is handled by transposition as in chooseMatmulTile.
+///
+/// `--iree-llvmcpu-ukr-force-tile=M0xN0` overrides all of the above (and works
+/// without --iree-llvmcpu-ukr-tile-shapes): every f32 matmul gets the M0 x N0
+/// mmt4d kernel, on any target. For narrow N the tile is swapped here, so the
+/// transposed mmt4d still runs M0 x N0.
 ///
 /// IREE calls the smaller of M and N "narrow" even when it is large (e.g.
 /// N = 256 < M = 512), and then runs the mmt4d transposed (B as its LHS). On
@@ -410,12 +419,24 @@ TileMxNxK chooseMatmulTile(ArrayRef<TileMxNxK> enumeratedTiles,
 static std::optional<TileMxNxK>
 chooseUkrMatmulTile(IREE::Encoding::EncodingAttr encoding,
                     DictionaryAttr config) {
-  if (!isUkrTileShapesEnabled() || isScalableVectorizationEnabled()) {
+  if (isScalableVectorizationEnabled()) {
     return std::nullopt;
   }
   SmallVector<Type> elementTypes = encoding.getElementTypesArray();
   if (elementTypes.size() != 3 ||
       !llvm::all_of(elementTypes, [](Type t) { return t.isF32(); })) {
+    return std::nullopt;
+  }
+  if (std::optional<std::pair<int64_t, int64_t>> forced = getUkrForcedTile()) {
+    TileMxNxK tile{forced->first, forced->second, 1};
+    if (IREE::Encoding::getPo2MatmulNarrowDim(encoding).isN()) {
+      std::swap(tile.M, tile.N);
+    }
+    LDBG() << "forced ukr tile: "
+           << llvm::interleaved(ArrayRef{tile.M, tile.N, tile.K});
+    return tile;
+  }
+  if (!isUkrTileShapesEnabled()) {
     return std::nullopt;
   }
   TileMxNxK tile;
@@ -434,6 +455,11 @@ chooseUkrMatmulTile(IREE::Encoding::EncodingAttr encoding,
     tile = TileMxNxK{16, 6, 1};
     narrowN0 = 8;
     maxNarrow = 8;
+  } else if (isRISCV64(config) && hasFeature(config, "+v") &&
+             getRISCVVVlenFromCPUFeatures(config) == 256) {
+    tile = TileMxNxK{12, 16, 1};
+    narrowN0 = 32;
+    maxNarrow = 7;
   } else {
     return std::nullopt;
   }
@@ -447,6 +473,8 @@ chooseUkrMatmulTile(IREE::Encoding::EncodingAttr encoding,
     if (isNarrowTile) {
       tile = TileMxNxK{narrowSize, narrowN0, 1};
     }
+    // arm64 keeps the full tile unswapped (the transposed mmt4d uses the
+    // 12 x 8 kernel); x86 and RVV swap it.
     if (narrowDim.isN() && (isNarrowTile || !isAArch64(config))) {
       std::swap(tile.M, tile.N);
     }

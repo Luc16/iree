@@ -142,8 +142,67 @@ iree_link_bitcode(
 
 )
 
+# ukr-mlir variant (iree-compile --iree-llvmcpu-ukr-tiles): the same bitcode,
+# with entry points that select the ukr-mlir tiles in mmt4d_riscv_64_ukr.c and
+# the generated kernels in ukr/*.ll (ukr-mlir scripts/gen_iree_ukr.sh -I rvv).
+iree_bitcode_library(
+  NAME
+    ukernel_bitcode_arch_riscv_64_entry_points_ukr
+  ARCH
+    riscv_64
+  INTERNAL_HDRS
+    "${PROJECT_BINARY_DIR}/runtime/src/iree/builtins/ukernel/internal_headers_filegroup.stamp"
+    "${PROJECT_BINARY_DIR}/runtime/src/iree/schemas/cpu_data_headers_filegroup.stamp"
+    "common_riscv_64.h"
+    "mmt4d_riscv_64_internal.h"
+    "mmt4d_riscv_64_tiles.inl"
+    "pack_riscv_64_internal.h"
+    "unpack_riscv_64_internal.h"
+  SRCS
+    "conv_nchwc_riscv_64_entry_point.c"
+    "mmt4d_riscv_64_entry_point.c"
+    "pack_riscv_64_entry_point.c"
+    "unpack_riscv_64_entry_point.c"
+  COPTS
+    "-DIREE_UK_USE_UKR"
+)
+
+iree_bitcode_library(
+  NAME
+    ukernel_bitcode_arch_riscv_64_ukr_tiles
+  ARCH
+    riscv_64
+  INTERNAL_HDRS
+    "${PROJECT_BINARY_DIR}/runtime/src/iree/builtins/ukernel/internal_headers_filegroup.stamp"
+    "${PROJECT_BINARY_DIR}/runtime/src/iree/schemas/cpu_data_headers_filegroup.stamp"
+    "common_riscv_64.h"
+    "mmt4d_riscv_64_internal.h"
+    "mmt4d_riscv_64_tiles.inl"
+    "ukr/ukr_rvv_shapes.inc"
+  SRCS
+    "mmt4d_riscv_64_ukr.c"
+)
+
+file(GLOB _IREE_UKR_LL_RISCV_64 CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/ukr/ukr_rvv_*.ll")
+
+iree_link_bitcode(
+  NAME
+    ukernel_bitcode_arch_riscv_64_ukr
+  SRCS
+    "ukernel_bitcode_arch_riscv_64_entry_points_ukr.bc"
+    "ukernel_bitcode_arch_riscv_64_ukr_tiles.bc"
+    "ukernel_bitcode_arch_riscv_64_v.bc"
+    "ukernel_bitcode_arch_riscv_64_xsmtvdot.bc"
+    "ukernel_bitcode_arch_riscv_64_zvfbfwma.bc"
+    "ukernel_bitcode_arch_riscv_64_zvfh.bc"
+    "ukernel_bitcode_arch_riscv_64_zvfhmin.bc"
+    ${_IREE_UKR_LL_RISCV_64}
+)
+
 elseif(IREE_BUILD_COMPILER AND IREE_TARGET_BACKEND_LLVM_CPU)
 iree_make_empty_file("${CMAKE_CURRENT_BINARY_DIR}/ukernel_bitcode_arch_riscv_64.bc")
+iree_make_empty_file("${CMAKE_CURRENT_BINARY_DIR}/ukernel_bitcode_arch_riscv_64_ukr.bc")
 endif()  # _IREE_UKERNEL_BITCODE_BUILD_RISCV_64
 
 ### BAZEL_TO_CMAKE_PRESERVES_ALL_CONTENT_BELOW_THIS_LINE ###

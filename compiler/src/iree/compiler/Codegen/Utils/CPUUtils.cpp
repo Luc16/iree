@@ -13,6 +13,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/ErrorHandling.h"
 #include "mlir/Dialect/Linalg/IR/Linalg.h"
 #include "mlir/Dialect/Tensor/IR/Tensor.h"
 
@@ -45,6 +46,18 @@ static llvm::cl::opt<bool> clUkrTileShapes(
     llvm::cl::desc("Choose mmt4d tile shapes from the ukr-mlir tile set "
                    "(implies --iree-llvmcpu-ukr-tiles)."),
     llvm::cl::init(false));
+
+// ukr-mlir fork: force one mmt4d tile for every f32 matmul, for measuring each
+// generated kernel (e.g. the per-shape best tile). Implies
+// --iree-llvmcpu-ukr-tiles. Overrides --iree-llvmcpu-ukr-tile-shapes.
+static llvm::cl::opt<std::string> clUkrForceTile(
+    "iree-llvmcpu-ukr-force-tile",
+    llvm::cl::desc(
+        "Use this M0xN0 mmt4d tile (e.g. 12x16) for every f32 matmul, from "
+        "the ukr-mlir tile set (implies --iree-llvmcpu-ukr-tiles). The tile is "
+        "the mmt4d kernel's, also when IREE transposes a narrow-N matmul. A "
+        "shape without a generated kernel runs IREE's generic tile function."),
+    llvm::cl::init(""));
 
 // By default, IREE does not enable the Armv9-A streaming SVE mode in the
 // presence of scalable vectors (even when using `+sme`), as currently there's
@@ -144,7 +157,23 @@ bool isOptEnabled(FunctionOpInterface funcOp, StringRef label) {
 
 bool isScalableVectorizationEnabled() { return clEnableScalableVectorization; }
 
-bool isUkrTilesEnabled() { return clUkrTiles || clUkrTileShapes; }
+bool isUkrTilesEnabled() {
+  return clUkrTiles || clUkrTileShapes || getUkrForcedTile().has_value();
+}
+
+std::optional<std::pair<int64_t, int64_t>> getUkrForcedTile() {
+  if (clUkrForceTile.empty()) {
+    return std::nullopt;
+  }
+  auto [m0, n0] = StringRef(clUkrForceTile).split('x');
+  int64_t m = 0, n = 0;
+  if (m0.getAsInteger(10, m) || n0.getAsInteger(10, n) || m <= 0 || n <= 0) {
+    llvm::report_fatal_error(
+        llvm::Twine("--iree-llvmcpu-ukr-force-tile: expected M0xN0, got '") +
+        clUkrForceTile + "'");
+  }
+  return std::make_pair(m, n);
+}
 
 bool isUkrTileShapesEnabled() { return clUkrTileShapes; }
 
